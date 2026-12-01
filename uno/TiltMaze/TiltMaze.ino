@@ -4,6 +4,7 @@ constexpr int Width = 12;
 constexpr int Height = 8;
 constexpr uint32_t MoveInterval = 145;
 constexpr uint32_t RenderInterval = 45;
+constexpr uint32_t BumpInterval = 300;
 
 struct Position {
     int x;
@@ -28,6 +29,7 @@ Position player = Start;
 bool won = false;
 uint32_t lastMove = 0;
 uint32_t lastRender = 0;
+uint32_t lastBump = 0U - BumpInterval;
 
 void draw(uint32_t now) {
     uint8_t pixels[Height][Width] = {};
@@ -66,10 +68,17 @@ void movePlayer(int command, uint32_t now) {
     }
 
     if (next.x < 0 || next.x >= Width || next.y < 0 || next.y >= Height ||
-        Maze[next.y][next.x] == '#') return;
+        Maze[next.y][next.x] == '#') {
+        if (now - lastBump >= BumpInterval) {
+            Serial.write('B');
+            lastBump = now;
+        }
+        return;
+    }
 
     player = next;
     won = player.x == Goal.x && player.y == Goal.y;
+    if (won) Serial.write('W');
     lastMove = now;
 }
 

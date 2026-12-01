@@ -1,7 +1,9 @@
-"""Translate USB acceleration samples into single-byte UNO commands."""
+"""Translate USB acceleration samples into UNO commands and play game sounds."""
 
 import argparse
 import math
+import subprocess
+import sys
 import time
 
 import serial
@@ -12,6 +14,37 @@ DEAD_ZONE = 2.0
 SHAKE_THRESHOLD = 18.0
 SHAKE_RELEASE = 13.0
 RESET_COOLDOWN = 0.8
+
+
+class GameSounds:
+    names = {ord("B"): "Tink", ord("W"): "Hero", ord("X"): "Glass"}
+
+    def __init__(self):
+        self.enabled = sys.platform == "darwin"
+        self.player = None
+
+    def play(self, event):
+        name = self.names.get(event)
+        if not self.enabled or name is None:
+            return
+        if self.player is not None and self.player.poll() is None:
+            if event == ord("B"):
+                return
+            self.close()
+        try:
+            self.player = subprocess.Popen(
+                ["/usr/bin/afplay", f"/System/Library/Sounds/{name}.aiff"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as error:
+            self.enabled = False
+            print(f"Sound unavailable: {error}", file=sys.stderr)
+
+    def close(self):
+        if self.player is not None and self.player.poll() is None:
+            self.player.terminate()
+            self.player.wait()
 
 
 def parse_sample(line):
@@ -93,23 +126,31 @@ def main():
     if not args.xiao or not args.uno or args.xiao == args.uno:
         parser.error("provide two distinct ports with --xiao and --uno, or use --list")
 
+    sounds = GameSounds()
     try:
         with serial.Serial(args.xiao, 115200, timeout=0.15) as xiao, serial.Serial(
-            args.uno, 115200, write_timeout=0.5
+            args.uno, 115200, timeout=0, write_timeout=0.5
         ) as uno:
             controller = Controller(calibrate(xiao), args.flip_x, args.flip_y)
             uno.write(b"X")
             print("Tilt to move, shake to restart, or press Ctrl+C to exit.", flush=True)
             while True:
                 sample = parse_sample(xiao.read_until(size=96))
+                if sounds.enabled:
+                    for event in uno.read(64):
+                        sounds.play(event)
                 if sample is not None:
                     command = controller.command(sample, time.monotonic())
                     if command:
                         uno.write(command)
+                        if command == b"X":
+                            sounds.play(ord("X"))
     except KeyboardInterrupt:
         print("\nRelay stopped.")
     except (OSError, RuntimeError) as error:
         parser.exit(1, f"{error}\n")
+    finally:
+        sounds.close()
 
 
 if __name__ == "__main__":
